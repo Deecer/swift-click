@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import sys
 import tempfile
 import uuid
 
@@ -249,8 +250,10 @@ def _validate(config):
         if target["kind"] not in ("application", "website", "legacy") or type(target.get("needs_review", False)) is not bool:
             raise ValueError("Invalid destination type")
         if target["kind"] == "website":
-            from swift_click.system.browser_tabs import supported
-            if not supported(target["path"]):
+            from swift_click.system.browser_tabs import launch_supported
+            if not launch_supported(target["path"]):
+                if sys.platform == "linux":
+                    raise ValueError("Select an installed supported browser window")
                 from swift_click.system.browser_tabs import unsupported_message
                 raise ValueError(unsupported_message())
             target["url"] = website_url(target.get("url", ""))

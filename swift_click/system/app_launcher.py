@@ -1,6 +1,7 @@
-"""Find and open MyWhoosh and saved applications: Start menu identity on Windows, .app bundle on macOS."""
+"""Find and open MyWhoosh and saved applications on supported desktop platforms."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,34 @@ def discover():
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.find_application("MyWhoosh")
+    if sys.platform == "linux":
+        from configparser import ConfigParser
+        data_home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")
+        data_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+        roots = [Path(data_home)]
+        roots.extend(Path(root) for root in data_dirs.split(":") if root)
+        for root in roots:
+            applications = root / "applications"
+            if not applications.is_dir():
+                continue
+            matches = []
+            for entry in applications.rglob("*.desktop"):
+                parser = ConfigParser(interpolation=None, strict=False)
+                try:
+                    parser.read(entry, encoding="utf-8")
+                    name = parser.get("Desktop Entry", "Name", fallback="").strip().casefold()
+                    kind = parser.get("Desktop Entry", "Type", fallback="Application")
+                    hidden = parser.getboolean("Desktop Entry", "Hidden", fallback=False)
+                    no_display = parser.getboolean("Desktop Entry", "NoDisplay", fallback=False)
+                except (OSError, ValueError):
+                    continue
+                if kind == "Application" and not hidden and not no_display and name in ("mywhoosh", "mywhoosh hd"):
+                    matches.append(entry)
+            if matches:
+                if len(matches) != 1:
+                    raise RuntimeError("MyWhoosh could not be found uniquely in the Linux application menu.")
+                return str(matches[0])
+        raise RuntimeError("MyWhoosh could not be found in the Linux application menu.")
     if sys.platform != "win32":
         raise RuntimeError("Opening MyWhoosh is available on Windows in this version.")
     script = ("[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); "
@@ -40,6 +69,20 @@ def launch():
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.open_application(identity)
+    if sys.platform == "linux":
+        launcher = shutil.which("gio")
+        if launcher:
+            subprocess.Popen([launcher, "launch", identity])
+            return
+        launcher = shutil.which("gtk-launch")
+        if launcher:
+            path = Path(identity)
+            applications = next((parent for parent in path.parents if parent.name == "applications"), None)
+            app_id = (path.relative_to(applications).as_posix().replace("/", "-").removesuffix(".desktop")
+                      if applications else path.name.removesuffix(".desktop"))
+            subprocess.Popen([launcher, app_id])
+            return
+        raise RuntimeError("MyWhoosh was found, but neither gtk-launch nor gio can open Linux applications.")
     explorer = Path(os.environ.get("SystemRoot",r"C:\Windows"))/"explorer.exe"
     subprocess.Popen([str(explorer),"shell:AppsFolder\\"+identity],creationflags=0x08000000)
 
@@ -47,6 +90,25 @@ def launch():
 def launch_target(target):
     if sys.platform == "darwin":
         return _launch_mac(target)
+    if sys.platform == "linux":
+        from swift_click.core.destinations import website_url
+        path = Path(target.get("path", ""))
+        if target.get("kind") == "website":
+            browsers = {"brave", "brave-browser", "chromium", "chromium-browser",
+                        "firefox", "google-chrome", "google-chrome-stable", "microsoft-edge",
+                        "opera"}
+            if (path.name.casefold() not in browsers or not path.is_absolute()
+                    or not path.is_file() or not os.access(path, os.X_OK)):
+                raise RuntimeError("Select an installed Linux browser window to open this website.")
+            subprocess.Popen([str(path), website_url(target["url"])], cwd=str(path.parent))
+            return
+        if "mywhoosh" in path.name.casefold():
+            launch()
+            return
+        if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
+            raise RuntimeError("Application cannot be opened. Select its window again.")
+        subprocess.Popen([str(path)], cwd=str(path.parent))
+        return
     app_id = target.get("app_id","")
     if "!" in app_id:
         explorer = Path(os.environ.get("SystemRoot",r"C:\Windows"))/"explorer.exe"

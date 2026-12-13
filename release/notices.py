@@ -2,6 +2,7 @@
 
 Windows: python release/notices.py (requirements/windows.lock.txt)
 macOS:   python release/notices.py --lock requirements/macos.lock.txt
+Linux:   python release/notices.py --lock requirements/linux.lock.txt
 """
 import argparse
 import shutil
@@ -52,6 +53,11 @@ def collect(lock, out, title):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--lock", default="requirements/windows.lock.txt")
-    lock = ROOT / parser.parse_args().lock
-    title = "macOS dependencies and build tools" if "macos" in lock.name else "Windows dependencies and build tools"
-    collect(lock, ROOT / "dist" / "notices", title)
+    parser.add_argument("--output", type=Path, default=ROOT / "dist" / "notices")
+    options = parser.parse_args()
+    lock = ROOT / options.lock
+    title = next((name for marker, name in (
+        ("macos", "macOS dependencies and build tools"),
+        ("linux", "Linux dependencies and build tools"),
+    ) if marker in lock.name), "Windows dependencies and build tools")
+    collect(lock, options.output, title)

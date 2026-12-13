@@ -53,6 +53,9 @@ def send_media_key(action):
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.send_media_key(action)
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.send_media_key(action)
     if sys.platform != "win32":
         raise RuntimeError("Media controls are available on Windows in this version.")
     events = key_events(action)
@@ -68,6 +71,9 @@ def send_video_key(action, stop=None):
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.tap_key(mac_native.HELD_KEYS[action], stop)
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.send_video_key(action, stop)
     if sys.platform != "win32":
         raise RuntimeError("Video controls require Windows in this version.")
     vk = {"seek_back":0x25,"seek_forward":0x27}[action]
@@ -105,6 +111,9 @@ def arrow_down(action):
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.hold_key(action, True)
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.arrow_down(action)
     api = _api()
     vk, event = _held_event(action, False)
     if any(api.GetAsyncKeyState(key) & 0x8000 for key in (0x10,0x11,0x12,0x5B,0x5C,vk)):
@@ -117,6 +126,9 @@ def arrow_up(action):
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.hold_key(action, False)
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.arrow_up(action)
     _, event = _held_event(action, True)
     if _api().SendInput(1,ctypes.byref(event),ctypes.sizeof(Input)) != 1:
         raise RuntimeError("Windows did not release the arrow key")

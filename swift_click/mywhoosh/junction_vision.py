@@ -121,12 +121,15 @@ def find_arrows(pixels, width, height, stride, view_height):
 
 
 def grab(left, top, width, height):
-    """Copy a screen rectangle as top-down BGRA bytes (Windows GDI or Quartz, any thread)."""
+    """Copy a screen rectangle as top-down BGRA bytes."""
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.grab(left, top, width, height)
+    if sys.platform == "linux":
+        from swift_click.system.linux_capture import grab as linux_grab
+        return linux_grab(left, top, width, height)
     if sys.platform != "win32":
-        raise RuntimeError("Junction detection requires Windows")
+        raise RuntimeError("Junction detection is unavailable on this platform")
     # Handles are pointer-sized: declare them, or ctypes passes them as 32-bit integers.
     user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
     handle, number = ctypes.c_void_p, ctypes.c_int

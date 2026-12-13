@@ -262,6 +262,18 @@ class CaptureDesktopTests(unittest.TestCase):
         w.capture_changed()
         self.assertTrue(w.recording_button.isHidden())
 
+    def test_linux_recording_trial_is_disabled_without_multimedia_h264(self):
+        from swift_click.ui.capture_settings import CaptureSettings
+
+        with mock.patch("swift_click.ui.capture_settings.sys.platform", "linux"), \
+                mock.patch("swift_click.ui.capture_settings.linux_recording_problem",
+                           return_value="Linux recording/replay requires Qt Multimedia with MP4/H.264 support."):
+            card = CaptureSettings(self.window)
+        try:
+            self.assertFalse(card.record.isEnabled())
+        finally:
+            card.deleteLater()
+
 
 class BadgeTests(unittest.TestCase):
     def test_elapsed_text(self):
