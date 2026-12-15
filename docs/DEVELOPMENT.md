@@ -15,6 +15,27 @@ Windows, with Python 3.12, from the repository root:
 macOS (Apple Silicon): create `.venv` with Python 3.12, install `requirements/macos.lock.txt`, then run
 `.venv/bin/python -m swift_click`.
 
+Linux is experimental. The Ubuntu 26.10 amd64 package can be built with
+`./release/linux/build.sh` on an amd64 Linux host with Python 3.12 and `xvfb-run`.
+For source runs, use Python 3.12 with BlueZ and a Bluetooth adapter. Desktop
+window/input actions require an X11 display; Wayland sessions work through XWayland.
+Native Wayland display capture needs Qt Multimedia, a ScreenCast portal, and PipeWire;
+the desktop chooser requires user approval:
+
+    python3.12 -m venv .venv
+    .venv/bin/python -m pip install -r requirements/base.txt
+    .venv/bin/python -m swift_click
+
+Window management, keyboard/mouse input, media keys, launching saved applications,
+visible-title browser-tab actions and MyWhoosh junction/ERG detection are implemented
+for X11/XWayland windows. Browser tabs cannot be verified by URL, and duplicate titles
+may be ambiguous. The controller connection and MyWhoosh network shifting are
+platform-neutral. Window capture and MyWhoosh vision require visible X11/XWayland
+content. Native Wayland windows cannot be enumerated or controlled. Screen capture
+uses the Qt Multimedia/ScreenCast portal on Wayland; recording/replay additionally
+requires an available MP4/H.264 encoder. The capture settings disable the recording
+trial when that runtime capability is missing.
+
 Options: `--connect` connects the controller and MyWhoosh at start, `--mouse` opens the mouse
 positions page, `--panel` serves a status page on http://127.0.0.1:8765. The MyWhoosh link can also
 run alone: `python -m swift_click.mywhoosh.server --help`.

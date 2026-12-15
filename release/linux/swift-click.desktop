@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Swift Click
+Comment=Use a Zwift Click controller with MyWhoosh
+Exec=/usr/bin/swift-click
+Icon=swift-click
+Terminal=false
+Categories=Utility;
+Keywords=Bluetooth;MyWhoosh;Zwift;Controller;
+StartupNotify=true

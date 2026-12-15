@@ -47,6 +47,9 @@ def modifier_labels():
 
 def native_key(code):
     """Windows virtual-key code for a key event's native code (0 when unknown)."""
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.native_key_to_vk(code)
     if sys.platform != "darwin":
         return code
     from swift_click.system.mac_native import MAC_MODIFIER_CODES, MAC_TO_VK
@@ -117,6 +120,9 @@ def send_shortcut(binding):
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.send_shortcut(ordered(binding["modifiers"]), binding["key"])
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.send_shortcut(binding)
     if sys.platform != "win32":
         raise RuntimeError("Keyboard shortcuts are available on Windows in this version.")
     from swift_click.system.media_controls import Input, _api

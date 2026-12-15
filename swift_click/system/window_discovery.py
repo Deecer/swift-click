@@ -107,6 +107,8 @@ def match_media(windows, sources):
 # macOS has no public list of playing media sessions: suggest media players by
 # application, and browser windows that have a tab on a known streaming site.
 MAC_MEDIA_APPS = {"spotify", "music", "tv", "vlc", "iina", "quicktime player", "deezer", "podcasts", "infuse 7"}
+LINUX_MEDIA_APPS = {"spotify", "vlc", "mpv", "rhythmbox", "audacious", "firefox",
+                    "chrome", "chromium", "brave", "opera"}
 
 
 def mac_media(windows):
@@ -119,6 +121,10 @@ def mac_media(windows):
     return players + [handle for handle in browsers if handle not in players], warning
 
 
+def linux_media(windows):
+    return [win.handle for win in windows if Path(win.path).stem.casefold() in LINUX_MEDIA_APPS]
+
+
 async def discover(native):
     import sys
     if sys.platform == "darwin":
@@ -127,6 +133,12 @@ async def discover(native):
         return {"windows":windows,
                 "mywhoosh":[win.handle for win in windows if "mywhoosh" in Path(win.path).stem.casefold()],
                 "media":media,"warning":warning}
+    if sys.platform == "linux":
+        windows = await asyncio.to_thread(native.list)
+        media = await asyncio.to_thread(linux_media, windows)
+        return {"windows":windows,
+                "mywhoosh":[win.handle for win in windows if "mywhoosh" in Path(win.path).stem.casefold()],
+                "media":media,"warning":""}
     def read_windows():
         return [replace(win,app_id=window_app_id(win.handle)) for win in native.list()]
     windows = await asyncio.to_thread(read_windows)

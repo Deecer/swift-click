@@ -6,6 +6,7 @@ PySide6-Essentials>=6.8,<7
 PySide6-Addons>=6.8,<7
 qasync>=0.28,<1
 platformdirs>=4,<5
+python-xlib>=0.33,<1; sys_platform == "linux"
 winrt-Windows.Media.Control==4!10.0.28000.2957; sys_platform == "win32"
 comtypes==1.4.17; sys_platform == "win32"
 pyobjc-framework-Quartz>=10.3,<12; sys_platform == "darwin"

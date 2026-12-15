@@ -1,12 +1,18 @@
 """Settings → General: where screenshots and recordings go, and what they show."""
 import copy
+import sys
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QMessageBox, QVBoxLayout
 
 from swift_click.core.i18n import tr
-from swift_click.system.screen_capture import capture_folder, ready_folder, replay_assigned
+from swift_click.system.screen_capture import (
+    capture_folder,
+    linux_recording_problem,
+    ready_folder,
+    replay_assigned,
+)
 
 
 def save_capture(owner, **changes):
@@ -87,8 +93,19 @@ class CaptureSettings(QFrame):
         self.source.addItem("Entire screen", "screen")
         self.source.currentIndexChanged.connect(self.choose_source)
         box.addWidget(self.source)
-        box.addWidget(label("The MyWhoosh window is recorded even behind other windows. "
-                            "A red REC badge shows while recording; it does not appear in the video.", "muted"))
+        if sys.platform == "linux":
+            capture_help = ("Linux window screenshots and MyWhoosh vision require an unobscured X11/XWayland window. "
+                            "Recording and replay capture the selected display, not an individual window; "
+                            "choose Entire screen. Native Wayland display capture uses the desktop ScreenCast "
+                            "portal and PipeWire; approve sharing and select a display in the desktop chooser. "
+                            "Native Wayland windows cannot be controlled.")
+            self.recording_problem = linux_recording_problem()
+            if self.recording_problem:
+                capture_help += "\nRecording and replay are unavailable: " + self.recording_problem
+        else:
+            capture_help = ("The MyWhoosh window is recorded even behind other windows. "
+                            "A red REC badge shows while recording; it does not appear in the video.")
+        box.addWidget(label(capture_help, "muted"))
         self.replay = label("", "muted")
         self.replay_source = None
         box.addWidget(self.replay)
@@ -97,6 +114,8 @@ class CaptureSettings(QFrame):
         trials.setSpacing(10)
         self.shot = push("Take a screenshot", lambda: owner.launch(self.trial("capture_screenshot")))
         self.record = push("Start recording", lambda: owner.launch(self.trial("capture_record")))
+        if sys.platform == "linux":
+            self.record.setEnabled(not self.recording_problem)
         trials.addWidget(self.shot)
         trials.addWidget(self.record)
         trials.addStretch()

@@ -281,7 +281,13 @@ class WindowActions:
     @property
     def native(self):
         if self._native is None:
-            self._native = MacNativeWindows() if sys.platform == "darwin" else NativeWindows()
+            if sys.platform == "darwin":
+                self._native = MacNativeWindows()
+            elif sys.platform == "linux":
+                from swift_click.system.linux_native import NativeLinuxWindows
+                self._native = NativeLinuxWindows()
+            else:
+                self._native = NativeWindows()
         return self._native
 
     def select(self, role, window):
@@ -610,6 +616,8 @@ class WindowActions:
                     owned = self.switch(ref,step["other_window_id"],config,stop,
                                         resume=resume_switch and index == 0).handle
                     continue
+                website_open = (action == "open" and sys.platform == "linux"
+                                and config["windows"].get(ref, {}).get("kind") == "website")
                 target = self.open_target(ref,config,stop) if action == "open" else self.target(ref,config,stop=stop)
                 if action in ("minimize","close"):
                     current = self.native.describe(target.handle)
@@ -623,7 +631,12 @@ class WindowActions:
                         self.wait_until(lambda:not self.native.exists(target.handle),1.5,stop,"Window did not close. Check its confirmation dialog.")
                     owned = self.native.foreground() if owned is not None else None
                     continue
-                self.focus_target(ref,target,config,stop)
+                if website_open:
+                    # The explicit URL was opened, but Linux has no reliable browser-tab
+                    # API with which to verify or select the resulting tab.
+                    self.focus(target, stop)
+                else:
+                    self.focus_target(ref,target,config,stop)
                 owned = target.handle
                 if action in ("seek_back","seek_forward"):
                     self.operate(action,target,None,config,stop,False)
@@ -662,6 +675,26 @@ class WindowActions:
         if not identity:  # MyWhoosh detected automatically, or the usual error.
             return self.target(ref, config, stop=stop)
         if identity.get('kind') == 'website':
+            if sys.platform == "linux":
+                from swift_click.system.app_launcher import launch_target
+                self.check(stop)
+                launch_target(identity)
+                found = []
+
+                def browser_window():
+                    candidates = [win for win in self.native.list()
+                                  if win.path.casefold() == identity["path"].casefold()]
+                    exact = [win for win in candidates if win.title == identity["title"]]
+                    matches = exact or candidates
+                    if len(matches) > 1:
+                        raise RuntimeError("Website opened, but its browser window is ambiguous")
+                    if matches:
+                        found.append(matches[0])
+                        return True
+                    return False
+
+                self.wait_until(browser_window, 10., stop, "Website opened; select its browser window again")
+                return found[0]
             try:
                 return self.target(ref, config, stop=stop)
             except SiteMissing:
@@ -719,7 +752,16 @@ class WindowActions:
             self.verify(target, stop)
             from swift_click.mywhoosh.junction_vision import target_point
             locate = self.junction or target_point
-            point, physical = locate(operation[len("junction_"):], self.native.client_rect(target.handle))
+            rect = self.native.client_rect(target.handle)
+            if sys.platform == "linux":
+                from swift_click.system.linux_native import NativeLinuxWindows
+                linux_native = isinstance(self.native, NativeLinuxWindows)
+            else:
+                linux_native = False
+            if linux_native:
+                from swift_click.system.linux_capture import ensure_visible
+                ensure_visible(self.native, target.handle, rect)
+            point, physical = locate(operation[len("junction_"):], rect)
             self.verify_click(target, physical, stop)
             self.mouse(point, stop, guard=lambda: self.verify_click(target, physical, stop))
         elif operation.startswith("intensity_"):
@@ -727,7 +769,16 @@ class WindowActions:
             self.verify(target, stop)
             from swift_click.mywhoosh.intensity_vision import target_point
             locate = self.intensity or target_point
-            point, physical = locate(operation[len("intensity_"):], self.native.client_rect(target.handle))
+            rect = self.native.client_rect(target.handle)
+            if sys.platform == "linux":
+                from swift_click.system.linux_native import NativeLinuxWindows
+                linux_native = isinstance(self.native, NativeLinuxWindows)
+            else:
+                linux_native = False
+            if linux_native:
+                from swift_click.system.linux_capture import ensure_visible
+                ensure_visible(self.native, target.handle, rect)
+            point, physical = locate(operation[len("intensity_"):], rect)
             # MyWhoosh moves 1 % per click: repeat to reach the chosen step.
             for index in range(config.get("navigation", {}).get("intensity_clicks", 1)):
                 if index:

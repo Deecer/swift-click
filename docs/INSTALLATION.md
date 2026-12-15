@@ -46,6 +46,39 @@ the old Swift Click entry from the list, then allow the new one. Settings are st
 in `~/Library/Application Support/SwiftClick` and logs in `~/Library/Logs/SwiftClick`.
 To uninstall, quit Swift Click and move it from Applications to the Trash.
 
+## Linux (Ubuntu 26.10 amd64)
+
+There is no published Linux release yet. Build the Ubuntu 26.10 amd64 package on
+an amd64 Linux host with Python 3.12 and `xvfb-run`:
+
+```sh
+./release/linux/build.sh
+sudo apt install "./dist/SwiftClick-$(cat VERSION)-ubuntu26.10-amd64.deb"
+```
+
+The package recommends BlueZ for Bluetooth and PipeWire for Wayland capture.
+Native Wayland display capture uses the desktop ScreenCast portal; approve sharing
+and select a display in the desktop prompt. Window/input actions need XWayland.
+
+Linux source runs are also experimental and require Python 3.12, BlueZ and a
+Bluetooth adapter. Install the development dependencies and run from the repository:
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements/base.txt
+.venv/bin/python -m swift_click
+```
+
+Window management, keyboard/mouse input, media keys, saved-application launching,
+visible-title browser-tab actions, and MyWhoosh junction/ERG detection work with
+X11/XWayland windows. Browser tabs cannot be verified by URL, and duplicate titles
+may be ambiguous. Controller connection and MyWhoosh network shifting are
+platform-neutral. Native Wayland windows cannot be enumerated or controlled, and
+window screenshots/MyWhoosh vision require visible X11/XWayland content. Wayland
+display screenshots use the ScreenCast portal and PipeWire; recording/replay also require Qt
+Multimedia with MP4/H.264 support. The recording trial is disabled when these
+capabilities are unavailable.
+
 ## First steps
 
 1. A new installation asks for English or French. You can change it later under

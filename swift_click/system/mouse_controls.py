@@ -54,6 +54,9 @@ def position():
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.position()
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.position()
     point = Point()
     if not user_api().GetCursorPos(c.byref(point)):
         raise c.WinError(c.get_last_error())
@@ -64,6 +67,9 @@ def screens():
     if sys.platform == "darwin":
         from swift_click.system import mac_native
         return mac_native.screens()
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        return linux_native.screens()
     api = user_api()
     shcore = c.WinDLL("shcore")
     shcore.GetDpiForMonitor.argtypes = [w.HMONITOR,c.c_int,c.POINTER(w.UINT),c.POINTER(w.UINT)]
@@ -203,6 +209,10 @@ def click(point=None, stop=None, *, guard=None):
         from swift_click.system import mac_native
         with _LOCK:
             return mac_native.click(resolve(point) if point else None, stop, guard)
+    if sys.platform == "linux":
+        from swift_click.system import linux_native
+        with _LOCK:
+            return linux_native.click(resolve(point) if point else None, stop, guard=guard)
     with _LOCK:
         api = user_api()
         if stop and stop.is_set():

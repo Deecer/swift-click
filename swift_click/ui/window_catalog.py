@@ -320,6 +320,13 @@ class WindowsPage(QWidget):
         if sys.platform == 'darwin':
             from swift_click.system.mac_browser import DEFAULT_BROWSERS
             installed = [Path(p) for p in DEFAULT_BROWSERS]
+        elif sys.platform == 'linux':
+            import shutil
+            installed = [Path(found) for binary in (
+                "brave", "brave-browser", "chromium", "chromium-browser", "firefox",
+                "google-chrome", "google-chrome-stable", "microsoft-edge", "opera",
+            ) if (found := shutil.which(binary))]
+            installed = [path.resolve() for path in installed]
         else:
             installed = [Path(base) / relative for base, relative in (
                 (os.environ.get('ProgramFiles(x86)', ''), 'Microsoft/Edge/Application/msedge.exe'),

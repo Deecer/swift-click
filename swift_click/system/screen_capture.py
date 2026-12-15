@@ -1,8 +1,9 @@
 """Screenshots, screen recordings and a replay of the last 30 seconds, without the Game Bar.
 
-Qt Multimedia does the work on Windows and macOS: QWindowCapture follows the MyWhoosh
-window even behind other windows, QScreenCapture records a whole display, and
-QMediaRecorder writes H.264 MP4 with the system's hardware encoder when there is one.
+Qt Multimedia captures displays on Linux and Windows/macOS. On native Wayland, the
+desktop ScreenCast portal supplies permission-gated display capture. QWindowCapture
+follows the MyWhoosh window on Windows/macOS; QMediaRecorder writes H.264 MP4 with
+the system's hardware encoder when there is one.
 The replay keeps recent frames as JPEG in memory and encodes them only when asked.
 Everything runs on the Qt thread (the asyncio loop), except JPEG work, done by a worker.
 """
@@ -65,6 +66,25 @@ def replay_assigned(config):
     enabled = config.get("enabled", {})
     return any(action_id(binding) == "capture_replay" and enabled.get(key, {}).get(kind, kind == "short")
                for key, gestures in config.get("buttons", {}).items() for kind, binding in gestures.items())
+
+
+def linux_recording_problem():
+    if sys.platform != "linux":
+        return ""
+    try:
+        from PySide6.QtMultimedia import QMediaFormat
+    except (ImportError, OSError):
+        return "Linux recording/replay requires the Qt Multimedia runtime."
+    try:
+        media_format = QMediaFormat(QMediaFormat.FileFormat.MPEG4)
+        formats = media_format.supportedFileFormats(QMediaFormat.ConversionMode.Encode)
+        codecs = media_format.supportedVideoCodecs(QMediaFormat.ConversionMode.Encode)
+    except (AttributeError, OSError, RuntimeError):
+        return "Linux MP4/H.264 recording capability could not be queried."
+    if (QMediaFormat.FileFormat.MPEG4 not in formats
+            or QMediaFormat.VideoCodec.H264 not in codecs):
+        return "Linux recording/replay requires Qt Multimedia with MP4/H.264 support."
+    return ""
 
 
 class ReplayBuffer:
@@ -160,7 +180,16 @@ def compress(image, size=REPLAY_SIZE, quality=REPLAY_QUALITY):
 
 def configure(recorder, path, fps):
     from PySide6.QtCore import QUrl
-    from PySide6.QtMultimedia import QMediaFormat, QMediaRecorder
+    try:
+        from PySide6.QtMultimedia import QMediaFormat, QMediaRecorder
+    except (ImportError, OSError) as exc:
+        if sys.platform != "linux":
+            raise
+        raise RuntimeError("Qt Multimedia recording is unavailable; install the Linux Qt Multimedia runtime.") from exc
+    if sys.platform == "linux":
+        problem = linux_recording_problem()
+        if problem:
+            raise RuntimeError(problem)
     media = QMediaFormat(QMediaFormat.FileFormat.MPEG4)
     media.setVideoCodec(QMediaFormat.VideoCodec.H264)
     recorder.setMediaFormat(media)
@@ -201,7 +230,14 @@ class Pipeline:
     """One capture session; the recording and the replay share it when both run."""
 
     def __init__(self, source, on_error):
-        from PySide6.QtMultimedia import QMediaCaptureSession, QScreenCapture, QWindowCapture
+        try:
+            from PySide6.QtMultimedia import QMediaCaptureSession, QScreenCapture, QWindowCapture
+        except (ImportError, OSError) as exc:
+            if sys.platform != "linux":
+                raise
+            raise RuntimeError(
+                "Linux screen capture requires the Qt Multimedia runtime; native Wayland also requires its ScreenCast portal."
+            ) from exc
         self.source = source
         self.session = QMediaCaptureSession()
         if source.window is not None:
@@ -232,7 +268,12 @@ class ReplayEncoder:
     """Encode kept JPEG frames to MP4 through QVideoFrameInput, faster than real time."""
 
     def __init__(self, frames, path):
-        from PySide6.QtMultimedia import QMediaCaptureSession, QMediaRecorder, QVideoFrameInput
+        try:
+            from PySide6.QtMultimedia import QMediaCaptureSession, QMediaRecorder, QVideoFrameInput
+        except (ImportError, OSError) as exc:
+            if sys.platform != "linux":
+                raise
+            raise RuntimeError("Qt Multimedia replay encoding is unavailable in this Linux installation.") from exc
         self.frames = frames
         self.index = 0
         self.input = QVideoFrameInput()
@@ -299,6 +340,8 @@ class CaptureService:
         self.replay_status = ""
         self.source_setting = None
         self.latest = None
+        self.capture_problem = ""
+        self.capture_failure_waiter = None
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="capture")
 
     # Where -----------------------------------------------------------------------
@@ -351,8 +394,17 @@ class CaptureService:
     async def resolve(self, config):
         from PySide6.QtGui import QGuiApplication
         from PySide6.QtCore import QPoint
-        from PySide6.QtMultimedia import QWindowCapture
         setting, game, display, displays = await self.locate(config)
+        if sys.platform == "linux":
+            if setting == "mywhoosh":
+                raise RuntimeError("Linux recording captures displays, not individual windows. Choose Entire screen in Settings → General.")
+            rect = (display["left"], display["top"], display["width"], display["height"])
+            screens = QGuiApplication.screens()
+            screen = (next((s for s in screens if s.name() == display["device"]), None)
+                      or QGuiApplication.screenAt(QPoint(rect[0] + rect[2] // 2, rect[1] + rect[3] // 2))
+                      or QGuiApplication.primaryScreen())
+            return Source(rect, screen=screen, key=("screen", screen.name())), displays
+        from PySide6.QtMultimedia import QWindowCapture
         if setting == "mywhoosh":
             window, rect = game
             # Qt names capturable windows by their title only: an exact title is required,
@@ -380,8 +432,21 @@ class CaptureService:
             self.detach_replay()
             self.close_pipeline()
         if self.pipeline is None:
-            pipeline = Pipeline(source, self.capture_failed)
+            try:
+                pipeline = Pipeline(source, self.capture_failed)
+            except RuntimeError:
+                raise
+            except Exception as exc:
+                if sys.platform != "linux":
+                    raise
+                raise RuntimeError("Qt Multimedia could not initialize Linux display capture.") from exc
+            self.capture_problem = ""
             if not pipeline.capture.isActive():
+                if sys.platform == "linux":
+                    from swift_click.system.linux_capture import wayland_session
+                    if wayland_session():
+                        self.pipeline = pipeline
+                        return pipeline
                 # Windows refuses at once to capture a minimized window or one on another desktop.
                 problem = pipeline.capture.errorString()
                 pipeline.close()
@@ -390,6 +455,73 @@ class CaptureService:
                 raise RuntimeError("Capture unavailable" + (" · " + problem if problem else ""))
             self.pipeline = pipeline
         return self.pipeline
+
+    async def portal_screen_image(self, source):
+        """Capture a Wayland display through Qt's permission-gated ScreenCast portal."""
+        pipeline = self.use_pipeline(source)
+        temporary_sink = pipeline.sink is None
+        if temporary_sink:
+            self.attach_replay(pipeline)
+        try:
+            frame = await self.first_frame(pipeline)
+            image = frame_image(frame)
+            if image.isNull():
+                raise RuntimeError("The desktop screen-sharing portal returned an empty frame.")
+            return image
+        finally:
+            if temporary_sink:
+                self.detach_replay()
+                self.release()
+
+    async def first_frame(self, pipeline, timeout=30):
+        sink = pipeline.sink
+        if sink is None:
+            raise RuntimeError("The desktop screen-sharing capture has no video sink.")
+        if self.latest is not None and self.latest.isValid():
+            return self.latest
+        if self.capture_problem:
+            raise self.screen_capture_error(self.capture_problem)
+        loop = asyncio.get_running_loop()
+        received, failed = loop.create_future(), loop.create_future()
+        self.capture_failure_waiter = failed
+
+        def capture_frame(frame):
+            if frame.isValid() and not received.done():
+                received.set_result(frame)
+
+        sink.videoFrameChanged.connect(capture_frame)
+        try:
+            if self.capture_problem:
+                raise self.screen_capture_error(self.capture_problem)
+            done, _ = await asyncio.wait(
+                (received, failed), timeout=timeout, return_when=asyncio.FIRST_COMPLETED,
+            )
+            if received in done:
+                return received.result()
+            if failed in done:
+                raise self.screen_capture_error(failed.result())
+            from swift_click.system.linux_capture import wayland_session
+            if wayland_session():
+                raise RuntimeError(
+                    "Screen capture was not authorized or returned no frames. Approve Swift Click in the desktop screen-sharing prompt."
+                )
+            raise RuntimeError("The display did not provide a video frame.")
+        finally:
+            self.capture_failure_waiter = None
+            for pending in (received, failed):
+                if not pending.done():
+                    pending.cancel()
+            sink.videoFrameChanged.disconnect(capture_frame)
+
+    @staticmethod
+    def screen_capture_error(text):
+        from swift_click.system.linux_capture import wayland_session
+        if wayland_session():
+            return RuntimeError(
+                "The desktop screen-sharing request failed or was denied. Approve Swift Click in the screen-sharing prompt."
+                + (f" ({text})" if text else "")
+            )
+        return RuntimeError("Display capture failed" + (f": {text}" if text else ""))
 
     def close_pipeline(self):
         if self.pipeline is not None:
@@ -404,6 +536,9 @@ class CaptureService:
         if pipeline is not self.pipeline:
             return
         LOG.warning("Capture stopped: %s", text)
+        self.capture_problem = text or "Screen capture stopped"
+        if self.capture_failure_waiter is not None and not self.capture_failure_waiter.done():
+            self.capture_failure_waiter.set_result(self.capture_problem)
         self.detach_replay()
         if self.recorder is not None:
             asyncio.ensure_future(self.stop_recording(reason="Capture interrupted"))
@@ -422,10 +557,27 @@ class CaptureService:
         live = self.latest if (self.pipeline is not None and self.pipeline.sink is not None
                                and self.pipeline.source.window is not None and setting == "mywhoosh") else None
         image = frame_image(live) if live is not None and live.isValid() else None
+        if sys.platform == "linux" and setting == "screen" and image is None:
+            from swift_click.system.linux_capture import wayland_session
+            if wayland_session():
+                source, _ = await self.resolve(config)
+                image = await self.portal_screen_image(source)
+            else:
+                from PySide6.QtGui import QGuiApplication
+                screen = next((s for s in QGuiApplication.screens()
+                               if s.name() == display["device"]), None)
+                if screen is None:
+                    raise RuntimeError("The selected display is unavailable")
+                image = screen.grabWindow(0).toImage()
+                if image.isNull():
+                    raise RuntimeError("Linux could not capture the display")
 
         def shoot():
             picture = image
             if picture is None:
+                if sys.platform == "linux":
+                    from swift_click.system.linux_capture import ensure_visible
+                    ensure_visible(self.windows.native, game[0].handle, rect)
                 from swift_click.mywhoosh.junction_vision import grab
                 left, top, width, height = rect
                 data = grab(left, top, width, height)
@@ -441,13 +593,37 @@ class CaptureService:
     async def toggle_recording(self, config):
         if self.recorder is not None:
             return await self.stop_recording()
-        from PySide6.QtMultimedia import QMediaRecorder
+        if sys.platform == "linux":
+            problem = linux_recording_problem()
+            if problem:
+                raise RuntimeError(problem)
+        try:
+            from PySide6.QtMultimedia import QMediaRecorder
+        except (ImportError, OSError) as exc:
+            if sys.platform != "linux":
+                raise
+            raise RuntimeError("Qt Multimedia recording is unavailable; install the Linux Qt Multimedia runtime.") from exc
         folder = ready_folder(config)
         source, displays = await self.resolve(config)
         path = output_path(folder, "recording", ".mp4")
-        pipeline = self.use_pipeline(source)
         recorder = QMediaRecorder()
         configure(recorder, path, RECORD_FPS)
+        pipeline = self.use_pipeline(source)
+        if sys.platform == "linux":
+            from swift_click.system.linux_capture import wayland_session
+            if wayland_session():
+                temporary_sink = pipeline.sink is None
+                if temporary_sink:
+                    self.attach_replay(pipeline)
+                try:
+                    await self.first_frame(pipeline)
+                except Exception:
+                    if temporary_sink and not self.replay_wanted:
+                        self.detach_replay()
+                        self.release()
+                    raise
+                if temporary_sink and not self.replay_wanted:
+                    self.detach_replay()
         pipeline.session.setRecorder(recorder)
         pipeline.recorder = recorder
         self.recorder, self.recording_path = recorder, path
@@ -464,7 +640,7 @@ class CaptureService:
         if self.badge is not None:
             self.badge.show_recording(self.recording_badge, self.recording_since)
         self.on_change()
-        return "Recording started"
+        return "Recording started · entire display" if sys.platform == "linux" else "Recording started"
 
     def recording_failed(self, recorder, text):
         if recorder is self.recorder and self.recording_since is not None:
@@ -534,6 +710,10 @@ class CaptureService:
 
     async def start_replay(self, config):
         try:
+            if sys.platform == "linux":
+                problem = linux_recording_problem()
+                if problem:
+                    raise RuntimeError(problem)
             source, _ = await self.resolve(config)
             if not self.replay_wanted:
                 return
